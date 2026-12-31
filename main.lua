@@ -119,41 +119,83 @@ return function(mod)
   local Pipelines = require("src.render.Pipelines")
   local Anim = require("src.core.game3.battle.anim")
   local BallOpen = require("src.core.game3.battle.ball_open")
-  local moveBattle, moveVM, moveStarted
-  local launchMove = Anim.launchMove
-  local moveId, moveMiss, moveData
-  local function trackMove(id, opts, ...)
-    local result = launchMove(id, opts, ...)
-    moveBattle,moveVM,moveStarted = Battle._st,Anim.vm(),love.timer.getTime()
-    moveId,moveMiss = tonumber(id),opts and opts.miss
-    local ok, data = pcall(Pokemon.battleMove, moveId)
-    moveData = ok and data or nil
-    return result
-  end
-  local generalEffect
-  local launchGeneral=Anim.launchGeneral
-  local function trackGeneral(name, opts, ...)
-    local result=launchGeneral(name,opts,...)
-    if name=="STATS_CHANGE" or name=="LEECH_SEED_DRAIN" then
-      local arg=tonumber(opts and opts.animArg) or 0
-      local down=arg>=22 and arg<=28 or arg>=46 and arg<=52 or arg==57 or arg==58
-      local receiver=opts and opts.attackerSide or "player"
-      local style=down and "statDown" or "statUp"
-      if name=="LEECH_SEED_DRAIN" then
-        receiver=arg%256==0 and "player" or "enemy"
-        style="drain"
+  local Audio = require("src.core.game3.audio")
+  local moveBattle, moveVM, moveTiming
+  local moveId, moveMiss, moveData, generalEffect
+  local launchingTiming
+  local launchMove,launchGeneral,playSe=Anim.launchMove,Anim.launchGeneral,Audio.playSe
+
+  local function trackSound(id, ...)
+    local result=playSe(id,...)
+    local timing=launchingTiming
+    if not timing then
+      local vm=Anim.vm()
+      if vm and vm.active and generalEffect and generalEffect.battle==Battle._st
+          and generalEffect.vm==vm then
+        timing=generalEffect.timing
+      elseif vm and vm.active and moveBattle==Battle._st and moveVM==vm then
+        timing=moveTiming
       end
-      generalEffect={battle=Battle._st,side=receiver,style=style,started=love.timer.getTime()}
+    end
+    if result and timing and not timing.soundDuration then
+      local ok,frames=pcall(Audio.seDurationFrames,id)
+      if ok and type(frames)=="number" and frames>0 then
+        timing.started=love.timer.getTime()
+        timing.soundDuration=frames/60
+      end
     end
     return result
   end
+
+  local function launchWithTiming(launch,timing,...)
+    local previous=launchingTiming
+    launchingTiming=timing
+    local ok,result=pcall(launch,...)
+    launchingTiming=previous
+    if not ok then error(result,0) end
+    return result
+  end
+
+  local function trackMove(id, opts, ...)
+    generalEffect=nil
+    local timing={started=love.timer.getTime()}
+    local result=launchWithTiming(launchMove,timing,id,opts,...)
+    moveBattle,moveVM,moveTiming=Battle._st,Anim.vm(),timing
+    moveId,moveMiss=tonumber(id),opts and opts.miss
+    local ok,data=pcall(Pokemon.battleMove,moveId)
+    moveData=ok and data or nil
+    return result
+  end
+
+  local function trackGeneral(name, opts, ...)
+    moveBattle,moveVM,moveTiming=nil,nil,nil
+    generalEffect=nil
+    if name~="STATS_CHANGE" and name~="LEECH_SEED_DRAIN" then
+      return launchGeneral(name,opts,...)
+    end
+    local timing={started=love.timer.getTime()}
+    local result=launchWithTiming(launchGeneral,timing,name,opts,...)
+    local arg=tonumber(opts and opts.animArg) or 0
+    local down=arg>=22 and arg<=28 or arg>=46 and arg<=52 or arg==57 or arg==58
+    local receiver=opts and opts.attackerSide or "player"
+    local style=down and "statDown" or "statUp"
+    if name=="LEECH_SEED_DRAIN" then
+      receiver=arg%256==0 and "player" or "enemy"
+      style="drain"
+    end
+    generalEffect={battle=Battle._st,vm=Anim.vm(),side=receiver,style=style,timing=timing}
+    return result
+  end
+  Audio.playSe=trackSound
   Anim.launchGeneral=trackGeneral
-  Anim.launchMove = trackMove
+  Anim.launchMove=trackMove
 
   poseTicks = function(side)
-    if moveBattle==Battle._st and moveVM and moveVM.active and moveVM==Anim.vm()
-        and moveVM:attackerSide()==side then
-      return math.floor((love.timer.getTime()-moveStarted)*60)
+    if moveBattle==Battle._st and moveVM and moveVM==Anim.vm() and moveVM:attackerSide()==side then
+      local elapsed=love.timer.getTime()-moveTiming.started
+      if moveVM.active or elapsed<(moveTiming.soundDuration or 0) then
+        return math.floor(elapsed*60)
+      end
     end
     return 0
   end
@@ -312,7 +354,7 @@ return function(mod)
       elseif moveData and tonumber(moveData.power)==0 and (tonumber(moveData.effect) or 0)~=0 then style="status"
       else style="projectile" end
     end
-    local progress = (love.timer.getTime()-moveStarted)/attackDuration[style]
+    local progress = (love.timer.getTime()-moveTiming.started)/(moveTiming.soundDuration or attackDuration[style])
     local color = typeColors[moveData and tonumber(moveData.type)] or {1,.82,.46}
     if moveId==55 then color=typeColors[11] end
     if progress < 1 then
@@ -418,10 +460,12 @@ return function(mod)
       end
     end
     if generalEffect and generalEffect.battle==st then
-      local elapsed=love.timer.getTime()-generalEffect.started
-      if elapsed<0.58 then
+      local timing=generalEffect.timing
+      local elapsed=love.timer.getTime()-timing.started
+      local duration=timing.soundDuration or 0.58
+      if elapsed<duration then
         attacking,style,progress,selfTarget=generalEffect.side,generalEffect.style,
-          math.max(0,elapsed/0.58),true
+          math.max(0,elapsed/duration),true
       else generalEffect=nil end
     end
     if attacking and (style~="contact" or not moveMiss and progress>0.36 and progress<0.68) then
@@ -713,6 +757,7 @@ return function(mod)
   Display.present = present
   mod.events:on("session.ending", function()
     if Display.present == present then Display.present = nativePresent end
+    if Audio.playSe == trackSound then Audio.playSe = playSe end
     if Anim.launchMove == trackMove then Anim.launchMove = launchMove end
     if Anim.launchGeneral == trackGeneral then Anim.launchGeneral = launchGeneral end
     generalEffect=nil

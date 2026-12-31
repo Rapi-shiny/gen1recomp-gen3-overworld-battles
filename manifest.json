@@ -1,7 +1,7 @@
 {
   "id": "gen3_field_battles",
   "name": "Gen3 Overworld Battles",
-  "version": "0.1.20",
+  "version": "0.1.21",
   "github": "Rapi-shiny/gen1recomp-gen3-overworld-battles",
   "entry": "main.lua",
   "api": 2,
