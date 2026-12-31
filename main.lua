@@ -354,64 +354,53 @@ return function(mod)
     [14]={1,.56,.81}, [15]={.62,.92,1}, [16]={.64,.63,1}, [17]={.68,.56,.74},
   }
 
-  local SummaryData = require("src.core.game3.summary_data")
+  -- One authored motif per Gen 3 move ID, in ROM order (rows of ten).
+  local catalog = [[
+    punch slash slap punch punch coin flame ice bolt slash
+    grip grip wind slash slash wind wind wind flight grip
+    slam vine stomp kick kick kick kick dust head horn
+    horn horn impact body grip slam dash dash whip poison
+    needle needle needle stare sound sound song sleep sound snare
+    acid flame flame fog water beam wave ice ice psychic
+    beam beam beam beak beak pull kick counter stone restore
+    drain drain seed growth vine beam powder powder sleep leaves
+    thread rage flame bolt bolt bolt bolt rock quake fissure
+    dig poison psychic psychic sleep mind dash rage warp mimic
+    sound split restore armor curl fog shrink smoke spin shell
+    curl barrier barrier haze barrier charge finger mirror burst egg
+    tongue fog poison rock flame star head grip water beam
+    grip spike mind sleep wing blink sleep poison seed drain
+    song bubble punch song flash splash armor burst seed rest
+    rock teeth teeth slash paint jump grip mind teeth copy
+    star switch snare sleep guard swap flame mind curse kick
+    revenge web mind wheel swap barrier stun rhythm poison dust
+    bolt trap drain kiss song guard kick glare eye bond
+    song ice guard punch sand song dance milk spark slash
+    wing stare kiss song guard gift pain flame restore punch
+    charm roll claw dance spark bite sound snore tail lock
+    throw fire kick horn breath swap encore pursuit spin scent
+    tail claw throw seed heal sun bite mirror mind sprint
+    song shadow sight smash whirl kick taunt uproar stock spit
+    stock rush heat hail taunt burn curse style boost lure
+    focus punch charge knot dance gift charge spirit roots punch
+    mirror call support trick role wish assist roots boost coat
+    recycle revenge brick yawn bow skill seal refresh grudge theft
+    secret dive arm paint kick burn claw ball smoke breeze
+    claw crop wind eruption skill bubble mind feather drum pyramid
+    kick glow mist purge flame mud ice spike echo quake
+    eau seed flight ice armor grip armor spirit howl claw
+    root aerial spear muscle leap fang gleam tornado memory rock
+    bolt water beam dream
+  ]]
   local moveVisuals = {}
-  -- Use the imported description to pick a visual motif. Explicit entries
-  -- disambiguate descriptions that focus on rules rather than appearance.
-  local signature = {
-    [15]="slash", [22]="vine", [33]="impact", [45]="sound", [52]="flame",
-    [53]="flame", [55]="water", [56]="beam", [57]="wave", [58]="ice",
-    [59]="ice", [63]="beam", [71]="drain", [72]="drain", [73]="seed",
-    [75]="leaf", [76]="beam", [77]="powder", [78]="powder", [79]="powder",
-    [81]="thread", [84]="bolt", [85]="bolt", [86]="bolt", [87]="bolt",
-    [89]="quake", [92]="poison", [94]="psychic", [95]="sleep", [98]="speed",
-    [126]="flame", [129]="star", [138]="drain", [141]="drain", [143]="wind",
-    [145]="bubble", [153]="burst", [157]="rock", [161]="beam", [163]="slash",
-    [188]="poison", [189]="rock", [192]="bolt", [196]="ice", [200]="flame",
-    [202]="drain", [205]="rock", [210]="slash", [223]="impact", [225]="beam",
-    [231]="impact", [237]="star", [242]="bite", [245]="speed", [247]="shadow",
-    [250]="wave", [257]="flame", [261]="flame", [291]="wave", [299]="impact",
-    [301]="rock", [304]="sound", [309]="impact", [311]="beam", [314]="wind",
-    [315]="flame", [317]="rock", [324]="psychic", [325]="impact", [326]="psychic",
-    [329]="ice", [330]="wave", [331]="seed", [332]="slash", [333]="ice",
-    [337]="slash", [338]="leaf", [344]="bolt", [345]="leaf", [348]="leaf",
-    [350]="rock", [351]="bolt", [352]="water", [353]="beam", [354]="psychic",
-  }
-  local motifs = {
-    {"flame","fire","flame","burning","ember"}, {"water","water","splash","aqua"},
-    {"ice","ice","snow","frost","freez"}, {"bolt","electric","lightning","thunder","spark"},
-    {"leaf","leaves","leaf","petal"}, {"vine","vine","whip","tentacle"},
-    {"seed","seed"}, {"powder","powder","spore","dust"},
-    {"poison","poison","toxic","sludge","acid"}, {"rock","rock","stone","mud","bone"},
-    {"quake","earthquake","tremor","ground shakes"}, {"shadow","shadow","ghost","darkness"},
-    {"psychic","psychic","mental","telekin"}, {"sleep","sleep","hypno","drows"},
-    {"sound","sound","sing","roar","shout","voice","growl"}, {"wind","wind","gust","tornado"},
-    {"thread","thread","string","web"}, {"bite","bite","fang","jaw"},
-    {"slash","slash","cut","claw","blade","sharp"}, {"beam","beam","ray","laser"},
-    {"burst","explod","explosion","selfdestruct"}, {"bubble","bubble"},
-    {"wave","wave","surf","waterfall"}, {"star","star"}, {"speed","quick","speed","fast","dash"},
-    {"impact","punch","kick","slam","tackle","ram","head","hit"},
-  }
+  for motif in catalog:gmatch("%S+") do
+    local id = #moveVisuals+1
+    moveVisuals[id]={motif=motif,id=id}
+  end
+  assert(#moveVisuals==354,"Incomplete Gen 3 move animation catalog")
 
   local function moveVisual(id, style)
-    if moveVisuals[id] then return moveVisuals[id] end
-    local motif=signature[id]
-    if not motif then
-      local ok, description=pcall(function()
-        local name=Pokemon.moveName(id)
-        return (name or "").." "..SummaryData.moveDescription(id,name)
-      end)
-      local words=ok and description:lower() or ""
-      for _, row in ipairs(motifs) do
-        for i=2,#row do
-          if words:find(row[i],1,true) then motif=row[1]; break end
-        end
-        if motif then break end
-      end
-    end
-    local visual={motif=motif or style,id=id}
-    moveVisuals[id]=visual
-    return visual
+    return moveVisuals[id] or {motif=style,id=id}
   end
 
   local function attackPose()
@@ -442,7 +431,7 @@ return function(mod)
     g.push("all")
     local motif=visual and visual.motif or style
     local id=visual and visual.id or 0
-    local sign=direction or 1
+    local sign=direction and direction~=0 and direction or 1
     if style=="drain" then
       g.setColor(.63,1,.48,1-progress*.55)
       for i=0,3 do
@@ -464,7 +453,24 @@ return function(mod)
       local alpha=math.min(1,(1-progress)*5)
       local spread=5+progress*6
       g.setColor(color[1],color[2],color[3],alpha)
-      if motif=="slash" or motif=="bite" or motif=="speed" then
+      if motif=="punch" or motif=="slap" or motif=="kick" or motif=="head"
+          or motif=="horn" or motif=="beak" or motif=="fang" or motif=="teeth" then
+        local reach = motif=="kick" and 8 or motif=="horn" and 10 or 5
+        local height = motif=="punch" and 4 or motif=="slap" and 6 or 2
+        g.polygon("fill",x-reach*sign,y+height,x+reach*sign,y-height,x+reach*sign,y+height)
+        g.circle("line",x,y,spread)
+      elseif motif=="restore" or motif=="heal" or motif=="wish" or motif=="milk"
+          or motif=="rest" or motif=="refresh" then
+        for i=-1,1 do
+          local px,py=x+i*5,y-progress*10+math.abs(i)*3
+          g.line(px-2,py,px+2,py)
+          g.line(px,py-2,px,py+2)
+        end
+      elseif motif=="barrier" or motif=="guard" or motif=="armor" or motif=="shell"
+          or motif=="mirror" or motif=="coat" then
+        g.polygon("line",x,y-spread,x+spread,y-2,x+spread*.65,y+5,x,y+8,x-spread*.65,y+5,x-spread,y-2)
+        g.line(x-spread*.45,y+2,x+spread*.35,y-4)
+      elseif motif=="slash" or motif=="bite" or motif=="speed" or motif=="claw" then
         local count=motif=="bite" and 2 or 3
         for i=1,count do
           local d=(i-(count+1)/2)*4
