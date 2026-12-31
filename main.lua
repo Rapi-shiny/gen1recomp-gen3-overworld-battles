@@ -130,6 +130,24 @@ return function(mod)
     moveData = ok and data or nil
     return result
   end
+  local generalEffect
+  local launchGeneral=Anim.launchGeneral
+  local function trackGeneral(name, opts, ...)
+    local result=launchGeneral(name,opts,...)
+    if name=="STATS_CHANGE" or name=="LEECH_SEED_DRAIN" then
+      local arg=tonumber(opts and opts.animArg) or 0
+      local down=arg>=22 and arg<=28 or arg>=46 and arg<=52 or arg==57 or arg==58
+      local receiver=opts and opts.attackerSide or "player"
+      local style=down and "statDown" or "statUp"
+      if name=="LEECH_SEED_DRAIN" then
+        receiver=arg%256==0 and "player" or "enemy"
+        style="drain"
+      end
+      generalEffect={battle=Battle._st,side=receiver,style=style,started=love.timer.getTime()}
+    end
+    return result
+  end
+  Anim.launchGeneral=trackGeneral
   Anim.launchMove = trackMove
 
   poseTicks = function(side)
@@ -271,8 +289,8 @@ return function(mod)
   end
 
   local opponentThrows = setmetatable({}, {__mode="k"})
-  local moveStyles = { [33]="contact", [55]="projectile", [45]="status" }
-  local attackDuration = {contact=0.42, projectile=0.50, status=0.48}
+  local moveStyles = { [33]="contact", [55]="projectile", [45]="status", [71]="drain", [72]="drain", [138]="drain", [141]="drain", [202]="drain" }
+  local attackDuration = {contact=0.42, projectile=0.50, status=0.48, drain=0.58}
   local typeColors = {
     [1]={1,.55,.3}, [2]={.72,.87,1}, [3]={.79,.47,.92},
     [4]={.88,.69,.38}, [5]={.73,.65,.49}, [6]={.70,.86,.37},
@@ -285,6 +303,9 @@ return function(mod)
     if not (moveId and moveId>0 and moveBattle==Battle._st and moveVM
         and moveVM.active and moveVM==Anim.vm()) then return end
     local style = moveStyles[moveId]
+    if not style and moveData and (tonumber(moveData.effect)==3 or tonumber(moveData.effect)==8) then
+      style="drain"
+    end
     if not style then
       if moveData and (tonumber(moveData.flags) or 0)%2==1 then style="contact"
       elseif moveData and tonumber(moveData.power)==0 and tonumber(moveData.target)~=0 then style="status"
@@ -303,7 +324,24 @@ return function(mod)
   local function drawAttack(style, color, x, y, progress)
     local g = love.graphics
     g.push("all")
-    if style=="projectile" then
+    if style=="drain" then
+      g.setColor(.63,1,.48,1-progress*.55)
+      for i=0,3 do
+        local angle=i*math.pi/2+progress*10
+        local radius=3+(1-progress)*5
+        g.circle("fill",x+math.cos(angle)*radius,y+math.sin(angle)*radius,1.7)
+      end
+    elseif style=="statUp" or style=="statDown" then
+      local up=style=="statUp"
+      local dy=up and -1 or 1
+      if up then g.setColor(.98,.68,.27,1-progress*.7)
+      else g.setColor(.38,.69,1,1-progress*.7) end
+      for i=-1,1 do
+        local ax,ay=x+i*6,y+dy*progress*12+math.abs(i)*3
+        g.line(ax-2.5,ay-dy*3,ax,ay,ax+2.5,ay-dy*3)
+        g.line(ax,ay-dy*5,ax,ay)
+      end
+    elseif style=="projectile" then
       g.setColor(color[1],color[2],color[3],1)
       g.circle("fill",x,y,3)
       g.setColor(0.85,0.98,1,1)
@@ -379,11 +417,20 @@ return function(mod)
           elevation=Collision.elevationAt(x,y),renderer=renderer}
       end
     end
+    if generalEffect and generalEffect.battle==st then
+      local elapsed=love.timer.getTime()-generalEffect.started
+      if elapsed<0.58 then
+        attacking,style,progress,selfTarget=generalEffect.side,generalEffect.style,
+          math.max(0,elapsed/0.58),true
+      else generalEffect=nil end
+    end
     if attacking and (style~="contact" or not moveMiss and progress>0.36 and progress<0.68) then
       local from=attacking=="player" and 1 or 3
       local target=selfTarget and from or 4-from
       local distance=target
-      if style=="projectile" then
+      if style=="drain" then
+        distance=moveMiss and from or (4-from)+(2*from-4)*progress
+      elseif style=="projectile" then
         local reach = moveMiss and 0.85 or 1
         distance=from+(target-from)*progress*reach
       elseif style=="status" and moveMiss then
@@ -667,6 +714,8 @@ return function(mod)
   mod.events:on("session.ending", function()
     if Display.present == present then Display.present = nativePresent end
     if Anim.launchMove == trackMove then Anim.launchMove = launchMove end
+    if Anim.launchGeneral == trackGeneral then Anim.launchGeneral = launchGeneral end
+    generalEffect=nil
     cache = {}
   end)
 end
