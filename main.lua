@@ -1,0 +1,665 @@
+return function(mod)
+  local opacityLevels = {opaque=1, light=0.85, medium=0.70, high=0.55}
+  mod.options:define({
+    {key="battle_menu_opacity", label="BATTLE MENU OPACITY", type="choice", default="medium",
+      choices={{"100% (Opaque)","opaque"},{"85%","light"},{"70%","medium"},{"55%","high"}}},
+  })
+  local BattleChrome = require("src.ui.game3.battle_chrome")
+  local menuShader
+  local function translucent(draw, opacity)
+    return function(...)
+      local g = love.graphics
+      if not menuShader then
+        local ok, shader = pcall(g.newShader, [[
+          extern float panelOpacity;
+          vec4 effect(vec4 tint, Image tex, vec2 uv, vec2 screen) {
+            vec4 pixel = Texel(tex, uv) * tint;
+            return vec4(pixel.rgb, pixel.a * panelOpacity);
+          }
+        ]])
+        menuShader = ok and shader or false
+      end
+      if not menuShader then return draw(...) end
+      local previous = g.getShader()
+      menuShader:send("panelOpacity", opacity)
+      g.setShader(menuShader)
+      local ok, err = pcall(draw, ...)
+      g.setShader(previous)
+      if not ok then error(err, 0) end
+    end
+  end
+  local Battle = require("src.core.game3.battle")
+  local Ui = require("src.core.game3.battle.ui")
+  local Background = require("src.core.game3.battle.bg")
+  local Encounters = require("src.core.game3.encounters")
+  local Pokemon = require("src.core.game3.pokemon")
+  local Sprite = require("src.import.pmd.Sprite")
+  local cache = {}
+  local poseTicks
+  local function art(species)
+    if cache[species] then return cache[species] end
+    local name = Pokemon.keyName(species)
+    local key = name and name:lower()
+    local entry = key and mod.packs:entry("pmd_red", "sprites", key)
+    if not entry then
+      local dex = Pokemon.national(species)
+      for id, candidate in pairs(mod.packs:entries("pmd_red", "sprites") or {}) do
+        if type(candidate) == "table" and candidate.sprite and candidate.sprite.dexNumber == dex then
+          key, entry = candidate.id or id, candidate
+          break
+        end
+      end
+    end
+    if not (entry and entry.sprite) then return end
+    local metadata = mod.packs:metadata("pmd_red", "sprites", key)
+    if not metadata then return end
+    local image = love.graphics.newImage(Sprite.definition(entry).image)
+    image:setFilter("nearest", "nearest")
+    local result = {image=image, renderer=Sprite.new(entry, metadata), frames={}, quads={}}
+    local ok, pixels = pcall(love.image.newImageData, Sprite.definition(entry).image)
+    if ok then result.pixels = pixels end
+    cache[species] = result
+    return result
+  end
+
+  local function papermonImage(art)
+    if art.paperImage ~= nil then return art.paperImage or art.image end
+    local ok, image = pcall(function()
+      local pixels = art.pixels:clone()
+      pixels:mapPixel(function(_, _, r, g, b, alpha)
+        local gray = 0.2126*r + 0.7152*g + 0.0722*b
+        local lift = 0.08 * (1 - math.min(1, gray / 0.4))
+        local function soften(channel)
+          return math.min(1, channel*0.84 + gray*0.16 + lift)
+        end
+        return soften(r), soften(g), soften(b), alpha
+      end)
+      local result = love.graphics.newImage(pixels)
+      result:setFilter("nearest", "nearest")
+      return result
+    end)
+    art.paperImage = ok and image or false
+    return art.paperImage or art.image
+  end
+
+  local function portrait(species, back)
+    local sprite = art(species)
+    if not sprite then return end
+    sprite.renderer.pmdTicks = poseTicks(back and "player" or "enemy")
+    local pose = sprite.renderer:getPoseGeometry(back and "right" or "left")
+    local key = table.concat({pose.x,pose.y,pose.anchorX,pose.anchorY}, ":")
+    if sprite.frames[key] then return sprite.frames[key] end
+    local g = love.graphics
+    local canvas = g.newCanvas(64, 64)
+    canvas:setFilter("nearest", "nearest")
+    local quad = g.newQuad(pose.x, pose.y, pose.width, pose.height, sprite.image:getDimensions())
+    g.push("all")
+    g.setCanvas(canvas)
+    g.origin()
+    g.setScissor()
+    g.setShader()
+    g.setColor(1,1,1,1)
+    g.setBlendMode("alpha", "alphamultiply")
+    g.clear(0,0,0,0)
+    local scale = math.min(1, 58 / math.max(pose.width, pose.height))
+    g.draw(sprite.image, quad, 32-pose.anchorX*scale, 47-pose.anchorY*scale, 0, scale, scale)
+    g.pop()
+    local frame = {image=canvas}
+    sprite.frames[key] = frame
+    return frame
+  end
+
+  local Display = require("src.core.game3.display")
+  local Renderer = require("src.render.Renderer")
+  local Oam = require("src.core.game3.oam")
+  local TrainerPic = require("src.core.game3.trainer_pic")
+  local Player = require("src.core.game3.player")
+  local Collision = require("src.core.game3.collision")
+  local Effects = require("src.core.game3.field_effects")
+  local Pipelines = require("src.render.Pipelines")
+  local Anim = require("src.core.game3.battle.anim")
+  local BallOpen = require("src.core.game3.battle.ball_open")
+  local moveBattle, moveVM, moveStarted
+  local launchMove = Anim.launchMove
+  local moveId, moveMiss, moveData
+  local function trackMove(id, opts, ...)
+    local result = launchMove(id, opts, ...)
+    moveBattle,moveVM,moveStarted = Battle._st,Anim.vm(),love.timer.getTime()
+    moveId,moveMiss = tonumber(id),opts and opts.miss
+    local ok, data = pcall(Pokemon.battleMove, moveId)
+    moveData = ok and data or nil
+    return result
+  end
+  Anim.launchMove = trackMove
+
+  poseTicks = function(side)
+    if moveBattle==Battle._st and moveVM and moveVM.active and moveVM==Anim.vm()
+        and moveVM:attackerSide()==side then
+      return math.floor((love.timer.getTime()-moveStarted)*60)
+    end
+    return 0
+  end
+  local directions = {
+    up={0,-1,"down"}, down={0,1,"up"}, left={-1,0,"right"}, right={1,0,"left"},
+  }
+  local Objects = require("src.core.game3.objects")
+  local function trainerFormation(game, px, py)
+    local nearby, occupied = nil, {}
+    local space = package.loaded["src.core.game3.scripting.space"]
+    local lastTalked
+    if space and space.store and space.vm and space.vm.ctx then
+      local flags = require("src.core.game3.scripting.flags")
+      local ctx = require("src.core.game3.scripting.ctx")
+      lastTalked = flags.getVar(space.store, space.vm.ctx, ctx.VAR_LAST_TALKED)
+    end
+    local bestOpponentScore
+    local facing = directions[Player.facing]
+    for _, object in ipairs(Objects.forDraw()) do
+      if object.cellX and object.cellY then
+        occupied[object.cellX..":"..object.cellY] = object
+        local dx, dy = object.cellX-px, object.cellY-py
+        local distance = math.abs(dx)+math.abs(dy)
+        local trainerType = tonumber(object.trainerType or object.def and object.def.trainerType) or 0
+        local directlyAhead = facing and dx==facing[1] and dy==facing[2]
+        local score
+        if distance>0 and distance<=6 then
+          if lastTalked and lastTalked>0 and tonumber(object.localId)==lastTalked then score=distance
+          elseif directlyAhead then score=10
+          elseif trainerType>0 then score=20+distance end
+        end
+        if score and (not bestOpponentScore or score<bestOpponentScore) then
+          nearby,bestOpponentScore=object,score
+        end
+      end
+    end
+    if not nearby then return end
+    local elevation=Collision.elevationAt(px,py)
+    local best,bestScore
+    for y=py-4,py+4 do for x=px-4,px+4 do
+      for _,facing in ipairs({"up","down","left","right"}) do
+        local step=directions[facing]
+        local dx,dy=step[1],step[2]
+        local clear=true
+        for offset=0,4 do
+          local tx,ty=x+offset*dx,y+offset*dy
+          local object=occupied[tx..":"..ty]
+          if (object and object~=nearby) or Collision.warpAt(tx,ty)
+              or not Collision.inBounds(tx,ty) or not Collision.isWalkable(tx,ty)
+              or Collision.elevationMismatchOn(Collision._mapDef,elevation,tx,ty)
+              or offset>0 and Collision.directionallyImpassable(tx-dx,ty-dy,tx,ty,facing) then
+            clear=false
+            break
+          end
+        end
+        if clear then
+          local score=math.abs(x-px)+math.abs(y-py)
+            +math.abs(x+4*dx-nearby.cellX)+math.abs(y+4*dy-nearby.cellY)
+            +(facing==Player.facing and 0 or 0.25)
+          if not bestScore or score<bestScore then
+            bestScore=score
+            best={x=x,y=y,dx=dx,dy=dy,facing=facing,opposite=step[3],opponent=nearby}
+          end
+        end
+      end
+    end end
+    return best
+  end
+
+  local function formation(game)
+    local facing = Player.facing
+    local step = directions[facing]
+    if not step or not Player.cellX or Player.surfing or not Player.cellY then return end
+    local dx, dy = step[1], step[2]
+    local x,y = Player.cellX,Player.cellY
+    if not Battle._st.wild then return trainerFormation(game,x,y) end
+    local elevation = Collision.elevationAt(x,y)
+    local function clear(fromX,fromY,toX,toY,dir)
+      return not Collision.warpAt(toX,toY) and Collision.canEnter(game,toX,toY,{
+        fromX=fromX,fromY=fromY,dir=dir,elevation=elevation,surfing=false,
+      })
+    end
+    for retreat=0,2 do
+      if retreat>0 then
+        if not clear(x,y,x-dx,y-dy,step[3]) then break end
+        x,y=x-dx,y-dy
+      end
+      if clear(x,y,x+dx,y+dy,facing)
+          and clear(x+dx,y+dy,x+2*dx,y+2*dy,facing)
+          and clear(x+2*dx,y+2*dy,x+3*dx,y+3*dy,facing) then
+        return {x=x,y=y,dx=dx,dy=dy,facing=facing,opposite=step[3]}
+      end
+    end
+  end
+
+  local levelBattle, levelMon, lastLevel, levelStarted
+  local LevelUpStreaks = require("src.core.game3.battle.level_up_streaks")
+
+  local function levelEffect(layout, st, actors)
+    local battler=st.player
+    local mon=battler and battler.mon
+    local presentation=Anim.present("player")
+    local level=tonumber(presentation and presentation.displayLevel or mon and mon.level)
+    if levelBattle~=st or levelMon~=mon then
+      levelBattle,levelMon,lastLevel,levelStarted=st,mon,level,nil
+    elseif level then
+      if lastLevel and level>lastLevel then levelStarted=love.timer.getTime() end
+      lastLevel=level
+    end
+    if not levelStarted then return end
+    local progress=(love.timer.getTime()-levelStarted)/1.15
+    if progress>=1 then levelStarted=nil; return end
+    local renderer={}
+    function renderer:drawSize() return 72,72,1 end
+    function renderer:draw(px,py,camX,camY)
+      local g=love.graphics
+      local x,y=px-camX+8,py-camY-2-progress*10
+      local alpha=math.min(1,(1-progress)*4)
+      g.push("all")
+      for i=0,3 do
+        local angle=i*math.pi/2+progress*2
+        local sx,sy=x+math.cos(angle)*(5+progress*11),y+math.sin(angle)*5
+        g.setColor(1,.83,.31,alpha)
+        g.line(sx-3,sy,sx+3,sy)
+        g.line(sx,sy-3,sx,sy+3)
+      end
+      g.setColor(1,1,1,1)
+      g.pop()
+    end
+    local x,y=(layout.x+layout.dx)*16,(layout.y+layout.dy)*16
+    actors[#actors+1]={kind="gen3_field_battles",effect=true,x=x,y=y,
+      sortY=y+2,i=96201,facing=layout.facing,renderer=renderer}
+  end
+
+  local opponentThrows = setmetatable({}, {__mode="k"})
+  local moveStyles = { [33]="contact", [55]="projectile", [45]="status" }
+  local attackDuration = {contact=0.42, projectile=0.50, status=0.48}
+  local typeColors = {
+    [1]={1,.55,.3}, [2]={.72,.87,1}, [3]={.79,.47,.92},
+    [4]={.88,.69,.38}, [5]={.73,.65,.49}, [6]={.70,.86,.37},
+    [7]={.78,.6,1}, [8]={.77,.85,.93}, [10]={1,.46,.21},
+    [11]={.35,.82,1}, [12]={.48,.9,.42}, [13]={1,.89,.28},
+    [14]={1,.56,.81}, [15]={.62,.92,1}, [16]={.64,.63,1}, [17]={.68,.56,.74},
+  }
+
+  local function attackPose()
+    if not (moveId and moveId>0 and moveBattle==Battle._st and moveVM
+        and moveVM.active and moveVM==Anim.vm()) then return end
+    local style = moveStyles[moveId]
+    if not style then
+      if moveData and (tonumber(moveData.flags) or 0)%2==1 then style="contact"
+      elseif moveData and tonumber(moveData.power)==0 and tonumber(moveData.target)~=0 then style="status"
+      elseif moveData and tonumber(moveData.power)==0 and (tonumber(moveData.effect) or 0)~=0 then style="status"
+      else style="projectile" end
+    end
+    local progress = (love.timer.getTime()-moveStarted)/attackDuration[style]
+    local color = typeColors[moveData and tonumber(moveData.type)] or {1,.82,.46}
+    if moveId==55 then color=typeColors[11] end
+    if progress < 1 then
+      return moveVM:attackerSide(), math.max(0,progress), style, color,
+        moveData and tonumber(moveData.target)==16
+    end
+  end
+
+  local function drawAttack(style, color, x, y, progress)
+    local g = love.graphics
+    g.push("all")
+    if style=="projectile" then
+      g.setColor(color[1],color[2],color[3],1)
+      g.circle("fill",x,y,3)
+      g.setColor(0.85,0.98,1,1)
+      g.circle("fill",x-1,y-1,1.3)
+      g.setColor(color[1],color[2],color[3],0.7)
+      g.circle("fill",x-4,y+2,1.2)
+    elseif style=="status" then
+      for i=0,2 do
+        local phase = progress*1.35-i*0.17
+        if phase>=0 and phase<1 then
+          g.setColor(color[1],color[2],color[3],(1-phase)*0.85)
+          g.ellipse("line",x,y,3+phase*12,2+phase*7)
+        end
+      end
+    else
+      g.setColor(1,0.87,0.46,math.max(0,1-math.abs(progress-0.52)*6))
+      for i=0,3 do
+        local angle = i*math.pi/2+math.pi/4
+        local dx,dy=math.cos(angle),math.sin(angle)
+        g.line(x+dx*3,y+dy*3,x+dx*8,y+dy*8)
+      end
+    end
+    g.pop()
+  end
+
+  local function fieldActors(layout)
+    local actors = {}
+    local st = Battle._st
+    local attacking, progress, style, color, selfTarget = attackPose()
+    for i,side in ipairs({"player","enemy"}) do
+      local battler = st[side]
+      local species = battler and (battler.species or battler.mon and Pokemon.speciesOf(battler.mon))
+      local pres = Anim.present(side)
+      local ok,sprite = false,nil
+      if species then ok,sprite=pcall(art,species) end
+      if ok and sprite and pres and pres.visible~=false and not pres.blinkHidden
+          and not pres.battlerInvisible and not pres.invisible
+          and not pres.substitute and (battler.hp or 1)>0 then
+        local distance = i == 1 and 1 or 3
+        local x,y=layout.x+distance*layout.dx,layout.y+distance*layout.dy
+        local facing=i==1 and layout.facing or layout.opposite
+        local renderer={}
+        local size = 0.55
+        -- Raise the pose within its billboard and keep the ground anchor
+        -- on the tile, especially where grass covers the lower rows.
+        local poseLift = Collision.isGrass(x,y) and 7 or 3
+        function renderer:drawSize()
+          return sprite.renderer.frameWidth + 24, sprite.renderer.frameHeight + 16, size
+        end
+        function renderer:draw(px,py,camX,camY)
+          sprite.renderer.pmdTicks=poseTicks(side)
+          if Pipelines.worldPipeline() ~= "papermon:hd" then
+            return sprite.renderer:draw(px,py-poseLift,camX,camY,facing)
+          end
+          local pose = sprite.renderer:getPoseGeometry(facing)
+          local key = pose.y*sprite.image:getWidth()+pose.x
+          local g = love.graphics
+          if not sprite.quads[key] then
+            sprite.quads[key] = g.newQuad(pose.x,pose.y,pose.width,pose.height,sprite.image:getDimensions())
+          end
+          g.setColor(1,1,1,1)
+          g.draw(papermonImage(sprite),sprite.quads[key],px-camX+8,py-camY+16,
+            0,1,1,pose.anchorX,pose.anchorY+poseLift)
+        end
+        local px,py=x*16,y*16
+        if attacking==side and style=="contact" and not selfTarget then
+          local direction=side=="player" and 1 or -1
+          local reach=math.sin(math.pi*progress)*(moveMiss and 8 or 18)
+          px,py=px+layout.dx*direction*reach,py+layout.dy*direction*reach
+        end
+        actors[#actors+1]={kind="gen3_field_battles",side=side,x=px,y=py,
+          sortY=py+0.5,i=96000+i,facing=facing,
+          elevation=Collision.elevationAt(x,y),renderer=renderer}
+      end
+    end
+    if attacking and (style~="contact" or not moveMiss and progress>0.36 and progress<0.68) then
+      local from=attacking=="player" and 1 or 3
+      local target=selfTarget and from or 4-from
+      local distance=target
+      if style=="projectile" then
+        local reach = moveMiss and 0.85 or 1
+        distance=from+(target-from)*progress*reach
+      elseif style=="status" and moveMiss then
+        distance=from
+      end
+      local x=(layout.x+layout.dx*distance)*16
+      local y=(layout.y+layout.dy*distance)*16
+      local renderer={}
+      function renderer:drawSize() return 48,48,1 end
+      function renderer:draw(px,py,camX,camY)
+        local lift=style=="projectile" and 8+18*progress*(1-progress) or 9
+        drawAttack(style,color,px-camX+8,py-camY+16-lift,progress)
+      end
+      actors[#actors+1]={kind="gen3_field_battles",effect=true,x=x,y=y,
+        sortY=y+1,i=96200,facing=layout.facing,renderer=renderer}
+    end
+    local stage = Anim.stage()
+    local function addBall(ball, capture, opponent)
+      if not (ball and ball.visible and ball.x) then return end
+      local from = capture and 32 or ball._sx or 48
+      local target = capture and 176 or ball._tx or 72
+      if target == from then return end
+      local progress = math.max(0, math.min(1, (ball.x - from)/(target - from)))
+      if opponent then
+        local now = love.timer.getTime()
+        local started = opponentThrows[ball]
+        if not started then
+          started = now
+          opponentThrows[ball] = started
+        end
+        progress = (ball.frame or 0) > 0 and 1 or math.min(1,(now-started)/(15/60))
+      end
+      local distance = opponent and (4-progress) or progress * (capture and 3 or 1)
+      local x = (layout.x+distance*layout.dx)*16
+      local y = (layout.y+distance*layout.dy)*16
+      local lift = 7 + 48*progress*(1-progress)
+      if capture and progress>0.97 then
+        lift = 3 + math.max(0,24-(ball.y or 24))*0.5
+      end
+      local renderer={}
+      function renderer:drawSize() return 40,48,1 end
+      function renderer:draw(px,py,camX,camY)
+        local image,quad=Ui.ballQuad(ball.ballId,math.max(0,math.min(2,ball.frame or 0)))
+        if not image then return end
+        local g=love.graphics
+        local shade=1-(ball.darken or 0)*0.85
+        g.setColor(shade,shade,shade,ball.alpha or 1)
+        local rotation = opponent and progress<1 and progress*math.pi*4 or ball.rot or 0
+        g.draw(image,quad,px-camX+8,py-camY+16-lift,rotation,0.65,0.65,8,8)
+        g.setColor(1,1,1,1)
+      end
+      actors[#actors+1]={kind="gen3_field_battles",ball=true,x=x,y=y,sortY=y+1,
+        i=96100+#actors,facing=layout.facing,renderer=renderer,
+        elevation=Collision.elevationAt(math.floor(x/16+0.5),math.floor(y/16+0.5))}
+    end
+    if stage then
+      local opening=stage.balls and (stage.balls[0] or stage.balls.player)
+      if not opening and Battle._phase=="intro" and stage.ball and stage.ball.side=="player" then
+        opening=stage.ball
+      end
+      addBall(opening,false)
+      if not st.wild then
+        local opponentBall = stage.balls and (stage.balls[1] or stage.balls.enemy)
+        if not opponentBall and stage.ball and stage.ball.side=="enemy" then
+          opponentBall = stage.ball
+        end
+        if opponentBall and opponentBall.visible then
+          addBall(opponentBall,false,true)
+        elseif opponentBall then
+          opponentThrows[opponentBall] = nil
+        end
+      end
+      if st.wild and Battle._phase~="intro" and stage.ball and stage.ball.side=="enemy" then
+        addBall(stage.ball,true)
+      end
+    end
+    levelEffect(layout,st,actors)
+    return actors
+  end
+
+  local nativeDraw, nativePresent = Battle.draw, Display.present
+  local function supported(game)
+    local st = Battle._st
+    return Battle.isActive() and game and st and (st.wild or st.trainerId ~= nil)
+      and not st.double and not st.safari and not st.link and not st.pokedude
+      and not st.facility and not Ui._caughtDexScene
+  end
+
+  local function drawOverlay(game, w, h, placed)
+    local drawBackground, drawPortrait = Background.draw, Ui.sidePic
+    local trainerBack, trainerFront = TrainerPic.back, TrainerPic.front
+    local function hideTrainer() end
+    TrainerPic.back, TrainerPic.front = hideTrainer, hideTrainer
+    Background.draw = function() return true end
+    Ui.sidePic = function(back, ignore, species, ...)
+      if placed[back and "player" or "enemy"] then
+        if not cache.blank then cache.blank={image=love.graphics.newCanvas(64,64)} end
+        return cache.blank
+      end
+      local ok, frame = pcall(portrait, species, back)
+      if ok and frame then return frame end
+      return drawPortrait(back, ignore, species, ...)
+    end
+    local stage, drawBall = Anim.stage, BallOpen.draw
+    if Battle._phase=="intro" or placed.ball then
+      Anim.stage=function(...)
+        local current=stage(...)
+        if not current then return end
+        local visible={}
+        for key,value in pairs(current) do
+          if key~="ball" and key~="balls" then visible[key]=value end
+        end
+        return visible
+      end
+      BallOpen.draw=hideTrainer
+    end
+    -- Skip the battle-screen effects without interrupting the move VM.
+    -- The VM still drives turn timing and completion callbacks.
+    local drawParticles,beginScreenEffect=Anim.drawParticles,Anim.beginScreenEffect
+    local bgAffine,bgBlend=Anim._bgPalAffine,Anim._bgBlend
+    Anim.drawParticles,Anim.beginScreenEffect=hideTrainer,hideTrainer
+    Anim._bgPalAffine,Anim._bgBlend=nil,nil
+    local opacity = opacityLevels[mod.options:get("battle_menu_opacity")] or opacityLevels.medium
+    local backgrounds = {}
+    if opacity < 1 then
+      for _, name in ipairs({"drawPanel", "drawMenuFrames", "drawPlayerBox", "drawEnemyBox"}) do
+        backgrounds[name] = BattleChrome[name]
+        BattleChrome[name] = translucent(backgrounds[name], opacity)
+      end
+    end
+    local Healthbox = require("src.core.game3.battle.healthbox")
+    local drawHealthbox = Healthbox.draw
+    if opacity < 1 and drawHealthbox then
+      Healthbox.draw = function(...)
+        local g = love.graphics
+        local rectangle, drawTile = g.rectangle, BattleChrome.drawElementTile
+        g.rectangle = function(mode, x, y, width, height, ...)
+          local r, green, b, alpha = g.getColor()
+          -- The native healthbox repaints cream patches over its backdrop.
+          -- The translucent box already supplies that background.
+          if mode=="fill" and alpha==1 and r>0.98 and green>0.98
+              and math.abs(b-222/255)<0.02 then return end
+          return rectangle(mode,x,y,width,height,...)
+        end
+        BattleChrome.drawElementTile = function(tile,x,y,healthboxPal,...)
+          if tile==43 and healthboxPal then return end
+          return drawTile(tile,x,y,healthboxPal,...)
+        end
+        local ok, err = pcall(drawHealthbox,...)
+        g.rectangle, BattleChrome.drawElementTile = rectangle, drawTile
+        if not ok then error(err,0) end
+      end
+    end
+    local drawStreaks = LevelUpStreaks.draw
+    LevelUpStreaks.draw = hideTrainer
+    local ok, result = pcall(nativeDraw, game, w, h)
+    LevelUpStreaks.draw = drawStreaks
+    Healthbox.draw = drawHealthbox
+    for name, draw in pairs(backgrounds) do BattleChrome[name] = draw end
+    Anim.drawParticles,Anim.beginScreenEffect=drawParticles,beginScreenEffect
+    Anim._bgPalAffine,Anim._bgBlend=bgAffine,bgBlend
+    Anim.stage, BallOpen.draw = stage, drawBall
+    Background.draw, Ui.sidePic = drawBackground, drawPortrait
+    TrainerPic.back, TrainerPic.front = trainerBack, trainerFront
+    if not ok then error(result, 0) end
+    return result
+  end
+
+  local function present(game, ...)
+    if not supported(game) or Display.planesBroken then return nativePresent(game, ...) end
+
+    local isActive, endWorldPass = Battle.isActive, Renderer.endWorldPass
+    local wild = Encounters._hoennWildOverworld
+    local saved = {}
+    local function hide() end
+    for _, key in ipairs({"draw","drawVoxel","collectPapermon"}) do
+      if wild and wild[key] then saved[key], wild[key] = wild[key], hide end
+    end
+
+    local pipeline = Pipelines.worldPipeline()
+    local layout = (not pipeline or pipeline=="papermon:hd") and formation(game)
+    local actors = layout and fieldActors(layout)
+    if actors and #actors==0 and not layout.opponent then layout=nil end
+    local placed = {}
+    local oldFront,oldCollect=Effects.drawFront,Effects.collectActors
+    local oldX,oldY,oldPX,oldPY,oldFacing=Player.cellX,Player.cellY,Player.px,Player.py,Player.facing
+    local opponent=layout and layout.opponent
+    local opponentX,opponentY,opponentPX,opponentPY,opponentFacing
+    if opponent then
+      opponentX,opponentY,opponentPX,opponentPY,opponentFacing =
+        opponent.cellX,opponent.cellY,opponent.px,opponent.py,opponent.facing
+    end
+    local session = require("src.core.game3.runtime").getSession()
+    local sessionX,sessionY
+    if session then sessionX,sessionY=session.x,session.y end
+    local function restorePosition()
+      if layout then
+        Player.cellX,Player.cellY,Player.px,Player.py=oldX,oldY,oldPX,oldPY
+        Player.facing=oldFacing
+        if opponent then
+          opponent.cellX,opponent.cellY,opponent.px,opponent.py,opponent.facing =
+            opponentX,opponentY,opponentPX,opponentPY,opponentFacing
+        end
+        if session then session.x,session.y,session.facing=sessionX,sessionY,oldFacing end
+      end
+    end
+    if layout then
+      Player.cellX,Player.cellY=layout.x,layout.y
+      Player.px,Player.py=layout.x*16,layout.y*16
+      Player.facing=layout.facing
+      if opponent then
+        opponent.cellX,opponent.cellY=layout.x+4*layout.dx,layout.y+4*layout.dy
+        opponent.px,opponent.py=opponent.cellX*16,opponent.cellY*16
+        opponent.facing=layout.opposite
+      end
+      Effects.collectActors=function(list,...)
+        local result=oldCollect(list,...)
+        if list and Pipelines.worldPipeline()=="papermon:hd" then
+          for _,actor in ipairs(actors) do
+            list[#list+1]=actor
+            if actor.ball then placed.ball=true elseif actor.side then placed[actor.side]=true end
+          end
+        end
+        return result
+      end
+      Effects.drawFront=function(camX,camY,...)
+        oldFront(camX,camY,...)
+        if not Pipelines.worldPipeline() then
+          for _,actor in ipairs(actors) do
+            local g=love.graphics
+            local cameraX,cameraY=camX or 0,camY or 0
+            local footX,footY=actor.x-cameraX+8,actor.y-cameraY+16
+            local _,_,scale=actor.renderer:drawSize()
+            g.push()
+            g.translate(footX,footY)
+            g.scale(scale,scale)
+            g.translate(-footX,-footY)
+            actor.renderer:draw(actor.x,actor.y,cameraX,cameraY)
+            g.pop()
+            if actor.ball then placed.ball=true elseif actor.side then placed[actor.side]=true end
+          end
+        end
+      end
+    end
+
+    -- Display's first battle check selects its normal field composition.
+    -- Restore the real state immediately for the world and UI callbacks.
+    Battle.isActive = function(...)
+      Battle.isActive = isActive
+      return false
+    end
+    Renderer.endWorldPass = function(self, ...)
+      endWorldPass(self, ...)
+      restorePosition()
+      local g = love.graphics
+      g.push("all")
+      g.origin()
+      local previousLayer = Oam.setLayer("ui")
+      local ok, err = pcall(drawOverlay, game, Display.W, Display.H, placed)
+      Oam.setLayer(previousLayer)
+      g.pop()
+      if not ok then error(err, 0) end
+    end
+    local ok, result = pcall(nativePresent, game, ...)
+    restorePosition()
+    Effects.drawFront,Effects.collectActors=oldFront,oldCollect
+    Battle.isActive, Renderer.endWorldPass = isActive, endWorldPass
+    for key, method in pairs(saved) do wild[key] = method end
+    if not ok then error(result, 0) end
+    return result
+  end
+
+  Display.present = present
+  mod.events:on("session.ending", function()
+    if Display.present == present then Display.present = nativePresent end
+    if Anim.launchMove == trackMove then Anim.launchMove = launchMove end
+    cache = {}
+  end)
+end
