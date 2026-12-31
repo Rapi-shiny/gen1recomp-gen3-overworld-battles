@@ -555,6 +555,8 @@ return function(mod)
   local function present(game, ...)
     if not supported(game) or Display.planesBroken then return nativePresent(game, ...) end
 
+    local weather = require("src.core.game3.weather")
+    local isWeatherSuspended = weather.isSuspended
     local isActive, endWorldPass = Battle.isActive, Renderer.endWorldPass
     local wild = Encounters._hoennWildOverworld
     local saved = {}
@@ -635,8 +637,12 @@ return function(mod)
       Battle.isActive = isActive
       return false
     end
+    -- The battle update suspends field weather. Draw its existing state
+    -- during the map pass, without changing simulation or battle weather.
+    weather.isSuspended = function() return false end
     Renderer.endWorldPass = function(self, ...)
       endWorldPass(self, ...)
+      weather.isSuspended = isWeatherSuspended
       restorePosition()
       local g = love.graphics
       g.push("all")
@@ -648,6 +654,7 @@ return function(mod)
       if not ok then error(err, 0) end
     end
     local ok, result = pcall(nativePresent, game, ...)
+    weather.isSuspended = isWeatherSuspended
     restorePosition()
     Effects.drawFront,Effects.collectActors=oldFront,oldCollect
     Battle.isActive, Renderer.endWorldPass = isActive, endWorldPass
