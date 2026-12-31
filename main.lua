@@ -464,13 +464,37 @@ return function(mod)
     end
   end
 
-  local function drawAttack(style, color, x, y, progress, visual, direction)
+  local function drawAttack(style, color, x, y, progress, visual, direction, vertical)
     local g = love.graphics
     g.push("all")
     local motif=visual and visual.motif or style
     local id=visual and visual.id or 0
     local sign=direction and direction~=0 and direction or 1
-    if style=="drain" then
+    if id==40 then
+      g.translate(x,y)
+      g.rotate(math.atan2(vertical or 0,direction or 1))
+      g.setColor(.32,.08,.42,1)
+      g.polygon("fill",-6,-2,1,-2.5,6,0,1,2.5,-6,2)
+      g.setColor(.88,.48,1,1)
+      g.polygon("fill",-4,-1,1,-1.5,6,0,1,.4)
+    elseif id==81 then
+      local span=32
+      local dx,dy=(direction or 1)*span,(vertical or 0)*span
+      local extension=math.min(1,progress/0.75)
+      if visual.miss then extension=extension*.85 end
+      local points={}
+      for i=0,8 do
+        local u=extension*i/8
+        points[#points+1]=x+dx*(u-.5)
+        points[#points+1]=y+dy*(u-.5)+math.sin(math.pi*u)*3
+      end
+      g.setColor(.43,.40,.48,1)
+      g.setLineWidth(2)
+      g.line(points)
+      g.setColor(1,.98,.89,1)
+      g.setLineWidth(1)
+      g.line(points)
+    elseif style=="drain" then
       g.setColor(.63,1,.48,1-progress*.55)
       for i=0,3 do
         local angle=i*math.pi/2+progress*10
@@ -635,7 +659,12 @@ return function(mod)
       local from=attacking=="player" and 1 or 3
       local target=selfTarget and from or 4-from
       local distance=target
-      if style=="drain" then
+      local special=visual and visual.id
+      if special==40 then
+        distance=from+(target-from)*progress*(missed and .85 or 1)
+      elseif special==81 then
+        distance=(from+target)/2
+      elseif style=="drain" then
         distance=missed and from or (4-from)+(2*from-4)*progress
       elseif style=="projectile" then
         local reach = missed and 0.85 or 1
@@ -649,8 +678,10 @@ return function(mod)
       function renderer:drawSize() return 48,48,1 end
       function renderer:draw(px,py,camX,camY)
         local lift=style=="projectile" and 8+18*progress*(1-progress) or 9
-        drawAttack(style,color,px-camX+8,py-camY+16-lift,progress,visual,
-          attacking=="player" and layout.dx or -layout.dx)
+        local effectVisual = special==81 and {id=81,miss=missed} or visual
+        drawAttack(style,color,px-camX+8,py-camY+16-lift,progress,effectVisual,
+          attacking=="player" and layout.dx or -layout.dx,
+          attacking=="player" and layout.dy or -layout.dy)
       end
       actors[#actors+1]={kind="gen3_field_battles",effect=true,x=x,y=y,
         sortY=y+1,i=96200,facing=layout.facing,renderer=renderer}
