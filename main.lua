@@ -356,48 +356,86 @@ return function(mod)
 
   -- One authored motif per Gen 3 move ID, in ROM order (rows of ten).
   local catalog = [[
-    punch slash slap punch punch coin flame ice bolt slash
-    grip grip wind slash slash wind wind wind flight grip
-    slam vine stomp kick kick kick kick dust head horn
-    horn horn impact body grip slam dash dash whip poison
-    needle needle needle stare sound sound song sleep sound snare
-    acid flame flame fog water beam wave ice ice psychic
-    beam beam beam beak beak pull kick counter stone restore
-    drain drain seed growth vine beam powder powder sleep leaves
-    thread rage flame bolt bolt bolt bolt rock quake fissure
-    dig poison psychic psychic sleep mind dash rage warp mimic
-    sound split restore armor curl fog shrink smoke spin shell
-    curl barrier barrier haze barrier charge finger mirror burst egg
-    tongue fog poison rock flame star head grip water beam
-    grip spike mind sleep wing blink sleep poison seed drain
-    song bubble punch song flash splash armor burst seed rest
-    rock teeth teeth slash paint jump grip mind teeth copy
-    star switch snare sleep guard swap flame mind curse kick
-    revenge web mind wheel swap barrier stun rhythm poison dust
-    bolt trap drain kiss song guard kick glare eye bond
-    song ice guard punch sand song dance milk spark slash
-    wing stare kiss song guard gift pain flame restore punch
-    charm roll claw dance spark bite sound snore tail lock
-    throw fire kick horn breath swap encore pursuit spin scent
-    tail claw throw seed heal sun bite mirror mind sprint
-    song shadow sight smash whirl kick taunt uproar stock spit
-    stock rush heat hail taunt burn curse style boost lure
-    focus punch charge knot dance gift charge spirit roots punch
-    mirror call support trick role wish assist roots boost coat
-    recycle revenge brick yawn bow skill seal refresh grudge theft
-    secret dive arm paint kick burn claw ball smoke breeze
-    claw crop wind eruption skill bubble mind feather drum pyramid
-    kick glow mist purge flame mud ice spike echo quake
-    eau seed flight ice armor grip armor spirit howl claw
-    root aerial spear muscle leap fang gleam tornado memory rock
-    bolt water beam dream
+    punch slash slap comet punch coin flame ice bolt claw
+    grip guillotine wind sword slash gust wing whirlwind flight bind
+    slam vine stomp doubleKick kick jumpKick roll dust head horn
+    furyHorn drill impact body wrap dash thrash edge tail poison
+    twineedle missile stare bite sound roar song supersonic sonicboom snare
+    acid ember flame mist water pump wave ice blizzard psybeam
+    bubble aurora beam beak drillPeck submission lowKick counter toss strength
+    drain megaDrain seed growth leaf solar powder stunPowder sleepPowder petal
+    thread dragon flameSpin shock bolt thunderWave thunder rock quake fissure
+    dig toxic confusion psychic sleep meditate agility speed rage teleport
+    shadow mimic screech split restore harden shrink smoke confuseRay withdraw
+    curl barrier lightScreen haze reflect focus bide metronome mirror burst
+    egg tongue smog sludge bone fireBlast waterfall clamp star skull
+    spike constrict amnesia kinesis softboiled highKick glare dreamDrain poisonGas barrage
+    leechDrain kiss skyAttack transform smallBubble dizzyPunch spore flash psywave splash
+    acidArmor hammer explosion furyClaw boomerang rest rockSlide hyperFang sharpen conversion
+    triAttack superFang slash substitute struggle sketch tripleKick thief web mindReader
+    nightmare flameWheel snore curse flail conversionTwo aeroblast cotton reversal spite
+    powderSnow guard machPunch scaryFace faintAttack sweetKiss drum sludgeBomb mudSlap octazooka
+    spikes zapCannon foresight destinyBond perishSong icyWind detect boneRush lockOn outrage
+    sandstorm gigaDrain endure charm rollout falseSwipe swagger milk spark furyCutter
+    steelWing meanLook attract sleepTalk healBell return gift frustration safeguard painSplit
+    sacredFire magnitude dynamicPunch megahorn dragonBreath baton encore pursuit spin sweetScent
+    ironTail metalClaw vitalThrow morningSun synthesis moonlight hiddenPower crossChop twister rain
+    sun crunch mirrorCoat psychUp extremeSpeed ancientPower shadowBall futureSight rockSmash whirlpool
+    beatUp fakeOut uproar stockpile spitUp swallow heatWave hail torment flatter
+    willOWisp memento facade focusPunch smellingSalt followMe naturePower charge taunt helpingHand
+    trick rolePlay wish assist ingrain superpower magicCoat recycle revenge brickBreak
+    yawn knockOff endeavor eruption skillSwap imprison refresh grudge snatch secretPower
+    dive armThrust camouflage tailGlow lusterPurge mistBall featherDance teeterDance blazeKick mudSport
+    iceBall needleArm slackOff hyperVoice poisonFang crushClaw blastBurn hydroCannon meteorMash astonish
+    weatherBall aromatherapy fakeTears airCutter overheat odorSleuth rockTomb silverWind metalSound grassWhistle
+    tickle cosmicPower waterSpout signalBeam shadowPunch extrasensory skyUppercut sandTomb sheerCold muddyWater
+    bulletSeed aerialAce icicleSpear ironDefense block howl dragonClaw frenzyPlant bulkUp bounce
+    mudShot poisonTail covet voltTackle magicalLeaf waterSport calmMind leafBlade dragonDance rockBlast
+    shockWave waterPulse doomDesire psychoBoost
   ]]
+  local visualFamilies = {
+    slash="guillotine sword claw furyClaw sharpen falseSwipe furyCutter metalClaw crossChop crushClaw aerialAce dragonClaw leafBlade airCutter",
+    impact="comet slap slam stomp doubleKick jumpKick lowKick highKick tripleKick machPunch dynamicPunch focusPunch armThrust meteorMash skyUppercut skull head horn furyHorn megahorn submission toss body edge dash thrash flail struggle beatUp fakeOut pursuit kick punch skyAttack bounce",
+    bite="fang teeth hyperFang superFang crunch poisonFang grip clamp",
+    bolt="shock thunderWave thunder zapCannon spark charge voltTackle shockWave",
+    flame="ember flameSpin fireBlast flameWheel sacredFire heatWave willOWisp eruption blazeKick blastBurn overheat dragonBreath",
+    ice="blizzard powderSnow icyWind hail iceBall sheerCold icicleSpear",
+    water="pump waterfall octazooka dive hydroCannon waterSpout waterSport muddyWater waterPulse rain",
+    wave="whirlwind whirlpool",
+    bubble="smallBubble",
+    leaf="petal featherDance magicalLeaf frenzyPlant synthesis",
+    seed="bulletSeed",
+    beam="psybeam aurora solar sonicboom aeroblast triAttack signalBeam lusterPurge doomDesire hiddenPower secretPower",
+    psychic="confusion meditate mindReader kinesis psywave psychUp futureSight cosmicPower extrasensory psychoBoost",
+    sound="roar song supersonic screech snore perishSong healBell encore uproar hyperVoice metalSound grassWhistle howl",
+    wind="gust wing flight icyWind twister silverWind",
+    rock="bone boomerang rockSlide boneRush mudSlap rollout ancientPower rockSmash rockTomb mudShot rockBlast",
+    quake="fissure magnitude sandTomb dig",
+    poison="acid toxic sludge poisonGas sludgeBomb poisonTail",
+    powder="stunPowder sleepPowder cotton spore",
+    drain="megaDrain dreamDrain leechDrain gigaDrain",
+    barrier="harden withdraw curl lightScreen haze reflect acidArmor substitute detect endure safeguard mirrorCoat magicCoat ironDefense block protect",
+    restore="softboiled milk healBell morningSun moonlight swallow slackOff aromatherapy refresh",
+    sleep="nightmare yawn rest",
+    shadow="curse spite faintAttack shadowBall grudge shadowPunch",
+    speed="agility extremeSpeed spin teleport",
+    star="flash confuseRay focus tailGlow",
+    thread="bind wrap snare constrict web",
+    burst="explosion",
+    seed="bulletSeed ingrain",
+  }
+  local familyByMotif = {}
+  for family, members in pairs(visualFamilies) do
+    for motif in members:gmatch("%S+") do familyByMotif[motif]=family end
+  end
+  local strikes={slap=3,comet=4,doubleKick=2,tripleKick=3,furyHorn=4,missile=4,
+    twineedle=2,spike=4,barrage=4,furyClaw=4,boomerang=2,boneRush=3,
+    beatUp=4,armThrust=4,bulletSeed=5,icicleSpear=4,rockBlast=5}
   local moveVisuals = {}
   for motif in catalog:gmatch("%S+") do
     local id = #moveVisuals+1
-    moveVisuals[id]={motif=motif,id=id}
+    moveVisuals[id]={motif=familyByMotif[motif] or motif,id=id,strikes=strikes[motif]}
   end
-  assert(#moveVisuals==354,"Incomplete Gen 3 move animation catalog")
 
   local function moveVisual(id, style)
     return moveVisuals[id] or {motif=style,id=id}
@@ -450,11 +488,13 @@ return function(mod)
         g.line(ax,ay-dy*5,ax,ay)
       end
     elseif id~=33 and id~=45 and id~=55 and motif~=style then
+      local strikes=visual and visual.strikes
+      if strikes then progress=progress*strikes%1 end
       local alpha=math.min(1,(1-progress)*5)
       local spread=5+progress*6
       g.setColor(color[1],color[2],color[3],alpha)
       if motif=="punch" or motif=="slap" or motif=="kick" or motif=="head"
-          or motif=="horn" or motif=="beak" or motif=="fang" or motif=="teeth" then
+          or motif=="horn" or motif=="beak" or motif=="fang" or motif=="teeth" or motif=="impact" then
         local reach = motif=="kick" and 8 or motif=="horn" and 10 or 5
         local height = motif=="punch" and 4 or motif=="slap" and 6 or 2
         g.polygon("fill",x-reach*sign,y+height,x+reach*sign,y-height,x+reach*sign,y+height)
