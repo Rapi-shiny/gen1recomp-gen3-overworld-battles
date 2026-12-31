@@ -354,9 +354,69 @@ return function(mod)
     [14]={1,.56,.81}, [15]={.62,.92,1}, [16]={.64,.63,1}, [17]={.68,.56,.74},
   }
 
+  local SummaryData = require("src.core.game3.summary_data")
+  local moveVisuals = {}
+  -- Use the imported description to pick a visual motif. Explicit entries
+  -- disambiguate descriptions that focus on rules rather than appearance.
+  local signature = {
+    [15]="slash", [22]="vine", [33]="impact", [45]="sound", [52]="flame",
+    [53]="flame", [55]="water", [56]="beam", [57]="wave", [58]="ice",
+    [59]="ice", [63]="beam", [71]="drain", [72]="drain", [73]="seed",
+    [75]="leaf", [76]="beam", [77]="powder", [78]="powder", [79]="powder",
+    [81]="thread", [84]="bolt", [85]="bolt", [86]="bolt", [87]="bolt",
+    [89]="quake", [92]="poison", [94]="psychic", [95]="sleep", [98]="speed",
+    [126]="flame", [129]="star", [138]="drain", [141]="drain", [143]="wind",
+    [145]="bubble", [153]="burst", [157]="rock", [161]="beam", [163]="slash",
+    [188]="poison", [189]="rock", [192]="bolt", [196]="ice", [200]="flame",
+    [202]="drain", [205]="rock", [210]="slash", [223]="impact", [225]="beam",
+    [231]="impact", [237]="star", [242]="bite", [245]="speed", [247]="shadow",
+    [250]="wave", [257]="flame", [261]="flame", [291]="wave", [299]="impact",
+    [301]="rock", [304]="sound", [309]="impact", [311]="beam", [314]="wind",
+    [315]="flame", [317]="rock", [324]="psychic", [325]="impact", [326]="psychic",
+    [329]="ice", [330]="wave", [331]="seed", [332]="slash", [333]="ice",
+    [337]="slash", [338]="leaf", [344]="bolt", [345]="leaf", [348]="leaf",
+    [350]="rock", [351]="bolt", [352]="water", [353]="beam", [354]="psychic",
+  }
+  local motifs = {
+    {"flame","fire","flame","burning","ember"}, {"water","water","splash","aqua"},
+    {"ice","ice","snow","frost","freez"}, {"bolt","electric","lightning","thunder","spark"},
+    {"leaf","leaves","leaf","petal"}, {"vine","vine","whip","tentacle"},
+    {"seed","seed"}, {"powder","powder","spore","dust"},
+    {"poison","poison","toxic","sludge","acid"}, {"rock","rock","stone","mud","bone"},
+    {"quake","earthquake","tremor","ground shakes"}, {"shadow","shadow","ghost","darkness"},
+    {"psychic","psychic","mental","telekin"}, {"sleep","sleep","hypno","drows"},
+    {"sound","sound","sing","roar","shout","voice","growl"}, {"wind","wind","gust","tornado"},
+    {"thread","thread","string","web"}, {"bite","bite","fang","jaw"},
+    {"slash","slash","cut","claw","blade","sharp"}, {"beam","beam","ray","laser"},
+    {"burst","explod","explosion","selfdestruct"}, {"bubble","bubble"},
+    {"wave","wave","surf","waterfall"}, {"star","star"}, {"speed","quick","speed","fast","dash"},
+    {"impact","punch","kick","slam","tackle","ram","head","hit"},
+  }
+
+  local function moveVisual(id, style)
+    if moveVisuals[id] then return moveVisuals[id] end
+    local motif=signature[id]
+    if not motif then
+      local ok, description=pcall(function()
+        local name=Pokemon.moveName(id)
+        return (name or "").." "..SummaryData.moveDescription(id,name)
+      end)
+      local words=ok and description:lower() or ""
+      for _, row in ipairs(motifs) do
+        for i=2,#row do
+          if words:find(row[i],1,true) then motif=row[1]; break end
+        end
+        if motif then break end
+      end
+    end
+    local visual={motif=motif or style,id=id}
+    moveVisuals[id]=visual
+    return visual
+  end
+
   local function attackPose()
     if not (moveId and moveId>0 and moveBattle==Battle._st and moveVM
-        and moveVM.active and moveVM==Anim.vm()) then return end
+        and moveVM==Anim.vm() and (moveVM.active or moveTiming.soundDuration)) then return end
     local style = moveStyles[moveId]
     if not style and moveData and (tonumber(moveData.effect)==3 or tonumber(moveData.effect)==8) then
       style="drain"
@@ -373,13 +433,16 @@ return function(mod)
     if moveId==55 then color=typeColors[11] end
     if progress < 1 then
       return moveVM:attackerSide(), math.max(0,progress), style, color,
-        moveData and tonumber(moveData.target)==16
+        moveData and tonumber(moveData.target)==16, moveVisual(moveId,style)
     end
   end
 
-  local function drawAttack(style, color, x, y, progress)
+  local function drawAttack(style, color, x, y, progress, visual, direction)
     local g = love.graphics
     g.push("all")
+    local motif=visual and visual.motif or style
+    local id=visual and visual.id or 0
+    local sign=direction or 1
     if style=="drain" then
       g.setColor(.63,1,.48,1-progress*.55)
       for i=0,3 do
@@ -396,6 +459,44 @@ return function(mod)
         local ax,ay=x+i*6,y+dy*progress*12+math.abs(i)*3
         g.line(ax-2.5,ay-dy*3,ax,ay,ax+2.5,ay-dy*3)
         g.line(ax,ay-dy*5,ax,ay)
+      end
+    elseif id~=33 and id~=45 and id~=55 and motif~=style then
+      local alpha=math.min(1,(1-progress)*5)
+      local spread=5+progress*6
+      g.setColor(color[1],color[2],color[3],alpha)
+      if motif=="slash" or motif=="bite" or motif=="speed" then
+        local count=motif=="bite" and 2 or 3
+        for i=1,count do
+          local d=(i-(count+1)/2)*4
+          g.line(x+d-4*sign,y+5,x+d+4*sign,y-5)
+        end
+      elseif motif=="bolt" then
+        g.line(x-6*sign,y-6,x-2*sign,y-1,x-4*sign,y+1,x+1*sign,y+2,x+5*sign,y+7)
+      elseif motif=="beam" or motif=="vine" or motif=="thread" then
+        local width=motif=="beam" and 3 or 1
+        g.setLineWidth(width)
+        g.line(x-sign*(8+progress*8),y+3,x,y-2,x+sign*5,y)
+      elseif motif=="wave" or motif=="wind" or motif=="quake" or motif=="sound"
+          or motif=="psychic" or motif=="sleep" then
+        for i=0,2 do
+          g.ellipse("line",x,y+i*2,spread+i*3,2+progress*4+i)
+        end
+      else
+        local count=3+id%4
+        for i=1,count do
+          local angle=i*math.pi*2/count+progress*(2+id%3)
+          local radius=spread*(0.6+i%3*0.2)
+          local px,py=x+math.cos(angle)*radius,y+math.sin(angle)*radius*0.7
+          if motif=="rock" or motif=="ice" or motif=="leaf" or motif=="star" then
+            local size=1.5+(id+i)%3*.55
+            g.polygon("fill",px-size,py,px,py-size*1.4,px+size,py,px,py+size)
+          elseif motif=="flame" then
+            g.polygon("fill",px-2,py+2,px+2,py+2,px+sign*2,py-4)
+          else
+            local mode=motif=="bubble" and "line" or "fill"
+            g.circle(mode,px,py,1.3+(id+i)%3*.65)
+          end
+        end
       end
     elseif style=="projectile" then
       g.setColor(color[1],color[2],color[3],1)
@@ -426,7 +527,7 @@ return function(mod)
   local function fieldActors(layout)
     local actors = {}
     local st = Battle._st
-    local attacking, progress, style, color, selfTarget = attackPose()
+    local attacking, progress, style, color, selfTarget, visual = attackPose()
     local missed = moveMiss
     for i,side in ipairs({"player","enemy"}) do
       local battler = st[side]
@@ -481,6 +582,7 @@ return function(mod)
       if fraction<1 then
         attacking,style,progress,selfTarget=generalEffect.side,generalEffect.style,fraction,true
         missed=false
+        visual=nil
       else generalEffect=nil end
     end
     if attacking and (style~="contact" or not missed and progress>0.36 and progress<0.68) then
@@ -501,7 +603,8 @@ return function(mod)
       function renderer:drawSize() return 48,48,1 end
       function renderer:draw(px,py,camX,camY)
         local lift=style=="projectile" and 8+18*progress*(1-progress) or 9
-        drawAttack(style,color,px-camX+8,py-camY+16-lift,progress)
+        drawAttack(style,color,px-camX+8,py-camY+16-lift,progress,visual,
+          attacking=="player" and layout.dx or -layout.dx)
       end
       actors[#actors+1]={kind="gen3_field_battles",effect=true,x=x,y=y,
         sortY=y+1,i=96200,facing=layout.facing,renderer=renderer}
