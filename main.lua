@@ -125,6 +125,15 @@ return function(mod)
   local launchingTiming
   local launchMove,launchGeneral,playSe=Anim.launchMove,Anim.launchGeneral,Audio.playSe
 
+  local function effectProgress(timing, fallback, now)
+    if timing.soundDuration then
+      local progress = timing.progressAtSound or 0
+      local fraction = math.max(0, math.min(1, (now-timing.soundStarted)/timing.soundDuration))
+      return progress+(1-progress)*fraction
+    end
+    return math.max(0, math.min(1,(now-timing.started)/fallback))
+  end
+
   local function trackSound(id, ...)
     local result=playSe(id,...)
     local timing=launchingTiming
@@ -140,7 +149,10 @@ return function(mod)
     if result and timing and not timing.soundDuration then
       local ok,frames=pcall(Audio.seDurationFrames,id)
       if ok and type(frames)=="number" and frames>0 then
-        timing.started=love.timer.getTime()
+        -- Continue from the visible pose when a delayed sound starts.
+        -- An effect that already finished stays finished.
+        timing.progressAtSound=timing.lastProgress
+        timing.soundStarted=love.timer.getTime()
         timing.soundDuration=frames/60
       end
     end
@@ -193,7 +205,8 @@ return function(mod)
   poseTicks = function(side)
     if moveBattle==Battle._st and moveVM and moveVM==Anim.vm() and moveVM:attackerSide()==side then
       local elapsed=love.timer.getTime()-moveTiming.started
-      if moveVM.active or elapsed<(moveTiming.soundDuration or 0) then
+      if moveVM.active or moveTiming.soundDuration
+          and love.timer.getTime()<moveTiming.soundStarted+moveTiming.soundDuration then
         return math.floor(elapsed*60)
       end
     end
@@ -354,7 +367,8 @@ return function(mod)
       elseif moveData and tonumber(moveData.power)==0 and (tonumber(moveData.effect) or 0)~=0 then style="status"
       else style="projectile" end
     end
-    local progress = (love.timer.getTime()-moveTiming.started)/(moveTiming.soundDuration or attackDuration[style])
+    local progress = effectProgress(moveTiming,attackDuration[style],love.timer.getTime())
+    moveTiming.lastProgress=progress
     local color = typeColors[moveData and tonumber(moveData.type)] or {1,.82,.46}
     if moveId==55 then color=typeColors[11] end
     if progress < 1 then
@@ -413,6 +427,7 @@ return function(mod)
     local actors = {}
     local st = Battle._st
     local attacking, progress, style, color, selfTarget = attackPose()
+    local missed = moveMiss
     for i,side in ipairs({"player","enemy"}) do
       local battler = st[side]
       local species = battler and (battler.species or battler.mon and Pokemon.speciesOf(battler.mon))
@@ -451,7 +466,7 @@ return function(mod)
         local px,py=x*16,y*16
         if attacking==side and style=="contact" and not selfTarget then
           local direction=side=="player" and 1 or -1
-          local reach=math.sin(math.pi*progress)*(moveMiss and 8 or 18)
+          local reach=math.sin(math.pi*progress)*(missed and 8 or 18)
           px,py=px+layout.dx*direction*reach,py+layout.dy*direction*reach
         end
         actors[#actors+1]={kind="gen3_field_battles",side=side,x=px,y=py,
@@ -461,23 +476,23 @@ return function(mod)
     end
     if generalEffect and generalEffect.battle==st then
       local timing=generalEffect.timing
-      local elapsed=love.timer.getTime()-timing.started
-      local duration=timing.soundDuration or 0.58
-      if elapsed<duration then
-        attacking,style,progress,selfTarget=generalEffect.side,generalEffect.style,
-          math.max(0,elapsed/duration),true
+      local fraction=effectProgress(timing,0.58,love.timer.getTime())
+      timing.lastProgress=fraction
+      if fraction<1 then
+        attacking,style,progress,selfTarget=generalEffect.side,generalEffect.style,fraction,true
+        missed=false
       else generalEffect=nil end
     end
-    if attacking and (style~="contact" or not moveMiss and progress>0.36 and progress<0.68) then
+    if attacking and (style~="contact" or not missed and progress>0.36 and progress<0.68) then
       local from=attacking=="player" and 1 or 3
       local target=selfTarget and from or 4-from
       local distance=target
       if style=="drain" then
-        distance=moveMiss and from or (4-from)+(2*from-4)*progress
+        distance=missed and from or (4-from)+(2*from-4)*progress
       elseif style=="projectile" then
-        local reach = moveMiss and 0.85 or 1
+        local reach = missed and 0.85 or 1
         distance=from+(target-from)*progress*reach
-      elseif style=="status" and moveMiss then
+      elseif style=="status" and missed then
         distance=from
       end
       local x=(layout.x+layout.dx*distance)*16
